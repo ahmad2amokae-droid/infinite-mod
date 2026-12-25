@@ -1,0 +1,104 @@
+name: Build Mod
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+      - name: Create mod files
+        run: |
+          mkdir -p src/main/java/com/example/infinite src/main/resources/META-INF
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  gradlePluginPortal()
+                  maven { url = 'https://maven.minecraftforge.net/' }
+              }
+          }
+          rootProject.name = 'infinitehand'
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx3G
+          org.gradle.daemon=false
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'java'
+              id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+          }
+          version = '1.0'
+          group = 'com.example.infinite'
+          java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+          minecraft {
+              mappings channel: 'official', version: '1.20.1'
+          }
+          dependencies {
+              minecraft 'net.minecraftforge:forge:1.20.1-47.3.0'
+          }
+          jar.finalizedBy 'reobfJar'
+          EOF
+
+          cat > src/main/resources/META-INF/mods.toml <<'EOF'
+          modLoader="javafml"
+          loaderVersion="[47,)"
+          license="MIT"
+          [[mods]]
+          modId="infinitehand"
+          version="1.0"
+          displayName="Infinite Hand"
+          description="Items in your hands never run out."
+          EOF
+
+          cat > src/main/resources/pack.mcmeta <<'EOF'
+          {"pack":{"description":"Infinite Hand","pack_format":15}}
+          EOF
+
+          cat > src/main/java/com/example/infinite/InfiniteHand.java <<'EOF'
+          package com.example.infinite;
+
+          import net.minecraft.world.InteractionHand;
+          import net.minecraft.world.item.ItemStack;
+          import net.minecraftforge.common.MinecraftForge;
+          import net.minecraftforge.event.TickEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+
+          @Mod("infinitehand")
+          public class InfiniteHand {
+              public InfiniteHand() {
+                  MinecraftForge.EVENT_BUS.register(this);
+              }
+
+              @SubscribeEvent
+              public void onPlayerTick(TickEvent.PlayerTickEvent event) {
+                  if (event.phase != TickEvent.Phase.END || event.player.level().isClientSide) return;
+
+                  for (InteractionHand hand : InteractionHand.values()) {
+                      ItemStack stack = event.player.getItemInHand(hand);
+                      if (stack.isEmpty()) continue;
+
+                      if (stack.getCount() < stack.getMaxStackSize()) {
+                          stack.setCount(stack.getMaxStackSize());
+                      }
+                      if (stack.isDamaged()) {
+                          stack.setDamageValue(0);
+                      }
+                  }
+              }
+          }
+          EOF
+      - name: Build
+        run: gradle build --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: infinite-hand-mod
+          path: build/libs/*.jar
