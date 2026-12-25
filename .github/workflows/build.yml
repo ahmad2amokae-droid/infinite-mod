@@ -35,7 +35,7 @@ jobs:
               id 'java'
               id 'net.minecraftforge.gradle' version '[6.0,6.2)'
           }
-          version = '1.0'
+          version = '1.1'
           group = 'com.example.infinite'
           java.toolchain.languageVersion = JavaLanguageVersion.of(17)
           minecraft {
@@ -53,7 +53,7 @@ jobs:
           license="MIT"
           [[mods]]
           modId="infinitehand"
-          version="1.0"
+          version="1.1"
           displayName="Infinite Hand"
           description="Items in your hands never run out."
           EOF
@@ -91,6 +91,15 @@ jobs:
                       }
                       if (stack.isDamaged()) {
                           stack.setDamageValue(0);
+                      }
+
+                      if (stack.getMaxStackSize() > 1) {
+                          var inv = event.player.getInventory();
+                          for (int i = 0; i < inv.items.size(); i++) {
+                              if (i != inv.selected && ItemStack.isSameItemSameTags(stack, inv.items.get(i))) {
+                                  inv.setItem(i, ItemStack.EMPTY);
+                              }
+                          }
                       }
                   }
               }
