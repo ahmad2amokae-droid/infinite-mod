@@ -13,8 +13,6 @@ jobs:
           gradle-version: '8.8'
       - name: Create mod files
         run: |
-          mkdir -p src/main/java/com/example/infinite src/main/resources/META-INF
-
           cat > settings.gradle <<'EOF'
           pluginManagement {
               repositories {
@@ -35,7 +33,7 @@ jobs:
               id 'java'
               id 'net.minecraftforge.gradle' version '[6.0,6.2)'
           }
-          version = '1.1'
+          version = '1.2'
           group = 'com.example.infinite'
           java.toolchain.languageVersion = JavaLanguageVersion.of(17)
           minecraft {
@@ -47,67 +45,317 @@ jobs:
           jar.finalizedBy 'reobfJar'
           EOF
 
-          cat > src/main/resources/META-INF/mods.toml <<'EOF'
-          modLoader="javafml"
-          loaderVersion="[47,)"
-          license="MIT"
-          [[mods]]
-          modId="infinitehand"
-          version="1.1"
-          displayName="Infinite Hand"
-          description="Items in your hands never run out."
+          mkdir -p src/main/java/com/example/infinite src/main/resources src/main/resources/META-INF src/main/resources/assets/infinitehand/blockstates src/main/resources/assets/infinitehand/lang src/main/resources/assets/infinitehand/models/block src/main/resources/assets/infinitehand/models/item src/main/resources/assets/infinitehand/textures/block src/main/resources/data/infinitehand/loot_tables/blocks src/main/resources/data/infinitehand/recipes src/main/resources/data/minecraft/tags/blocks/mineable
+
+          cat > src/main/java/com/example/infinite/BoxBlock.java <<'EOF'
+          package com.example.infinite;
+
+          import net.minecraft.core.BlockPos;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.world.InteractionHand;
+          import net.minecraft.world.InteractionResult;
+          import net.minecraft.world.SimpleMenuProvider;
+          import net.minecraft.world.entity.player.Player;
+          import net.minecraft.world.inventory.ContainerLevelAccess;
+          import net.minecraft.world.level.Level;
+          import net.minecraft.world.level.block.Block;
+          import net.minecraft.world.level.block.state.BlockState;
+          import net.minecraft.world.phys.BlockHitResult;
+
+          public class BoxBlock extends Block {
+              public BoxBlock(Properties props) { super(props); }
+
+              @Override
+              public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player,
+                                           InteractionHand hand, BlockHitResult hit) {
+                  if (!level.isClientSide) {
+                      player.openMenu(new SimpleMenuProvider(
+                              (id, inv, p) -> new BoxMenu(id, inv, ContainerLevelAccess.create(level, pos)),
+                              Component.translatable("block.infinitehand.box64")));
+                  }
+                  return InteractionResult.sidedSuccess(level.isClientSide);
+              }
+          }
           EOF
 
-          cat > src/main/resources/pack.mcmeta <<'EOF'
-          {"pack":{"description":"Infinite Hand","pack_format":15}}
+          cat > src/main/java/com/example/infinite/BoxMenu.java <<'EOF'
+          package com.example.infinite;
+
+          import net.minecraft.world.SimpleContainer;
+          import net.minecraft.world.entity.player.Inventory;
+          import net.minecraft.world.entity.player.Player;
+          import net.minecraft.world.inventory.AbstractContainerMenu;
+          import net.minecraft.world.inventory.ContainerLevelAccess;
+          import net.minecraft.world.inventory.Slot;
+          import net.minecraft.world.item.ItemStack;
+
+          public class BoxMenu extends AbstractContainerMenu {
+              private final ContainerLevelAccess access;
+              private final SimpleContainer box = new SimpleContainer(1) {
+                  @Override
+                  public void setChanged() {
+                      ItemStack s = getItem(0);
+                      if (!s.isEmpty()) s.setCount(s.getMaxStackSize());
+                      super.setChanged();
+                  }
+              };
+
+              public BoxMenu(int id, Inventory inv) { this(id, inv, ContainerLevelAccess.NULL); }
+
+              public BoxMenu(int id, Inventory inv, ContainerLevelAccess access) {
+                  super(InfiniteHand.MENU.get(), id);
+                  this.access = access;
+                  addSlot(new Slot(box, 0, 80, 35));
+                  for (int r = 0; r < 3; r++)
+                      for (int c = 0; c < 9; c++)
+                          addSlot(new Slot(inv, c + r * 9 + 9, 8 + c * 18, 84 + r * 18));
+                  for (int c = 0; c < 9; c++) addSlot(new Slot(inv, c, 8 + c * 18, 142));
+              }
+
+              @Override
+              public ItemStack quickMoveStack(Player player, int index) {
+                  ItemStack s = slots.get(index).getItem();
+                  if (s.isEmpty()) return ItemStack.EMPTY;
+                  if (index == 0) {
+                      player.getInventory().add(s.copy());
+                  } else if (moveItemStackTo(s, 0, 1, false)) {
+                      slots.get(index).setChanged();
+                  }
+                  return ItemStack.EMPTY;
+              }
+
+              @Override
+              public boolean stillValid(Player player) {
+                  return stillValid(access, player, InfiniteHand.BOX.get());
+              }
+
+              @Override
+              public void removed(Player player) {
+                  super.removed(player);
+                  if (!player.level().isClientSide) clearContainer(player, box);
+              }
+          }
+          EOF
+
+          cat > src/main/java/com/example/infinite/BoxScreen.java <<'EOF'
+          package com.example.infinite;
+
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.screens.MenuScreens;
+          import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+          import net.minecraft.network.chat.Component;
+          import net.minecraft.world.entity.player.Inventory;
+          import net.minecraft.world.inventory.Slot;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+          import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
+
+          public class BoxScreen extends AbstractContainerScreen<BoxMenu> {
+              public BoxScreen(BoxMenu menu, Inventory inv, Component title) { super(menu, inv, title); }
+
+              @Override
+              protected void renderBg(GuiGraphics g, float partial, int mx, int my) {
+                  g.fill(leftPos, topPos, leftPos + imageWidth, topPos + imageHeight, 0xFFC6C6C6);
+                  for (Slot s : menu.slots)
+                      g.fill(leftPos + s.x - 1, topPos + s.y - 1, leftPos + s.x + 17, topPos + s.y + 17, 0xFF8B8B8B);
+              }
+
+              @Override
+              public void render(GuiGraphics g, int mx, int my, float partial) {
+                  renderBackground(g);
+                  super.render(g, mx, my, partial);
+                  renderTooltip(g, mx, my);
+              }
+
+              @Mod.EventBusSubscriber(modid = InfiniteHand.ID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+              public static class Setup {
+                  @SubscribeEvent
+                  public static void onClient(FMLClientSetupEvent e) {
+                      e.enqueueWork(() -> MenuScreens.register(InfiniteHand.MENU.get(), BoxScreen::new));
+                  }
+              }
+          }
           EOF
 
           cat > src/main/java/com/example/infinite/InfiniteHand.java <<'EOF'
           package com.example.infinite;
 
           import net.minecraft.world.InteractionHand;
-          import net.minecraft.world.item.ItemStack;
+          import net.minecraft.world.inventory.MenuType;
+          import net.minecraft.world.flag.FeatureFlags;
+          import net.minecraft.world.item.*;
+          import net.minecraft.world.level.block.Block;
+          import net.minecraft.world.level.block.SoundType;
+          import net.minecraft.world.level.block.state.BlockBehaviour;
           import net.minecraftforge.common.MinecraftForge;
+          import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
           import net.minecraftforge.event.TickEvent;
-          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.eventbus.api.IEventBus;
           import net.minecraftforge.fml.common.Mod;
+          import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
+          import net.minecraftforge.registries.DeferredRegister;
+          import net.minecraftforge.registries.ForgeRegistries;
+          import net.minecraftforge.registries.RegistryObject;
 
-          @Mod("infinitehand")
+          @Mod(InfiniteHand.ID)
           public class InfiniteHand {
+              public static final String ID = "infinitehand";
+
+              static final DeferredRegister<Block> BLOCKS = DeferredRegister.create(ForgeRegistries.BLOCKS, ID);
+              static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, ID);
+              static final DeferredRegister<MenuType<?>> MENUS = DeferredRegister.create(ForgeRegistries.MENU_TYPES, ID);
+
+              static final RegistryObject<Block> BOX = BLOCKS.register("box64", () -> new BoxBlock(
+                      BlockBehaviour.Properties.of().strength(2.5f).sound(SoundType.WOOD).lightLevel(s -> 7)));
+              static final RegistryObject<Item> BOX_ITEM = ITEMS.register("box64",
+                      () -> new BlockItem(BOX.get(), new Item.Properties()));
+              static final RegistryObject<MenuType<BoxMenu>> MENU = MENUS.register("box64",
+                      () -> new MenuType<>(BoxMenu::new, FeatureFlags.DEFAULT_FLAGS));
+
               public InfiniteHand() {
-                  MinecraftForge.EVENT_BUS.register(this);
+                  IEventBus bus = FMLJavaModLoadingContext.get().getModEventBus();
+                  BLOCKS.register(bus);
+                  ITEMS.register(bus);
+                  MENUS.register(bus);
+                  bus.addListener((BuildCreativeModeTabContentsEvent e) -> {
+                      if (e.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) e.accept(BOX_ITEM.get());
+                  });
+                  MinecraftForge.EVENT_BUS.addListener(this::repair);
               }
 
-              @SubscribeEvent
-              public void onPlayerTick(TickEvent.PlayerTickEvent event) {
+              private void repair(TickEvent.PlayerTickEvent event) {
                   if (event.phase != TickEvent.Phase.END || event.player.level().isClientSide) return;
-
                   for (InteractionHand hand : InteractionHand.values()) {
                       ItemStack stack = event.player.getItemInHand(hand);
-                      if (stack.isEmpty()) continue;
-
-                      if (stack.getCount() < stack.getMaxStackSize()) {
-                          stack.setCount(stack.getMaxStackSize());
-                      }
-                      if (stack.isDamaged()) {
-                          stack.setDamageValue(0);
-                      }
-
-                      if (stack.getMaxStackSize() > 1) {
-                          var inv = event.player.getInventory();
-                          for (int i = 0; i < inv.items.size(); i++) {
-                              if (i != inv.selected && ItemStack.isSameItemSameTags(stack, inv.items.get(i))) {
-                                  inv.setItem(i, ItemStack.EMPTY);
-                              }
-                          }
-                      }
+                      Item item = stack.getItem();
+                      if ((item instanceof TieredItem || item instanceof BowItem
+                              || item instanceof CrossbowItem || item instanceof TridentItem)
+                              && stack.isDamaged()) stack.setDamageValue(0);
                   }
               }
           }
           EOF
+
+          cat > src/main/resources/META-INF/mods.toml <<'EOF'
+          modLoader="javafml"
+          loaderVersion="[47,)"
+          license="MIT"
+          [[mods]]
+          modId="infinitehand"
+          version="1.2"
+          displayName="Infinite Hand"
+          description="Tool repair and the Box 64 block."
+          EOF
+
+          cat > src/main/resources/assets/infinitehand/blockstates/box64.json <<'EOF'
+          {
+           "variants": {
+            "": {
+             "model": "infinitehand:block/box64"
+            }
+           }
+          }
+          EOF
+
+          cat > src/main/resources/assets/infinitehand/lang/ar_sa.json <<'EOF'
+          {
+           "block.infinitehand.box64": "صندوق ٦٤"
+          }
+          EOF
+
+          cat > src/main/resources/assets/infinitehand/lang/en_us.json <<'EOF'
+          {
+           "block.infinitehand.box64": "Box 64"
+          }
+          EOF
+
+          cat > src/main/resources/assets/infinitehand/models/block/box64.json <<'EOF'
+          {
+           "parent": "block/cube",
+           "textures": {
+            "up": "infinitehand:block/box_top",
+            "down": "infinitehand:block/box_side",
+            "north": "infinitehand:block/box_front",
+            "south": "infinitehand:block/box_front",
+            "east": "infinitehand:block/box_side",
+            "west": "infinitehand:block/box_side",
+            "particle": "infinitehand:block/box_side"
+           }
+          }
+          EOF
+
+          cat > src/main/resources/assets/infinitehand/models/item/box64.json <<'EOF'
+          {
+           "parent": "infinitehand:block/box64"
+          }
+          EOF
+
+          echo iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAvElEQVR4nGP8cCKFgYGBgYFBJ+gMA25wZZ0JhMHCwMAQJpK36s2kKq9FeDQwMEyCKGOE26DksQeP8ns7XCAMRhkpgyqvRTVr/Li4BDCdAXfnt28fWkI2tW2LY8Jjqk7QmSvrTOCuR/gBvx40EXQbtA4t0jq0CJON3QatQ4uu2cVBGAwMDHA2hIHdBoIAxYZrdnFoZsPZ2DWgSaMpxeIkzEAkoEEn6Awk7PFoIDlpIBJfS8gmvG7BSHxEJm8ACeRYVtpc7cYAAAAASUVORK5CYII= | base64 -d > src/main/resources/assets/infinitehand/textures/block/box_front.png
+          echo iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAwUlEQVR4nGP8cCKFgYGBgYFBJ+gMA25wZZ0JhMHCwMAQJpK36s2kKq9FeDQwMEyCKGOE26DksQeP8ns7XCAMRhkpgyqvRTVr/Li4BODSWocWXbOLQ9bw7duHlpBNbdvimJBFtQ5hcRWaIIqGa3ZxaNKYVrGgmQfXAyHRVKNoQDYbok7r0CK44BkTP3QNcMMwdeJzEqYeNMCExof78ppdHGYYoGvADBNMPejBiukGNEGSkwYi8bWEbMKjAUviIzJ5AwAqZl3uQTCK9QAAAABJRU5ErkJggg== | base64 -d > src/main/resources/assets/infinitehand/textures/block/box_side.png
+          echo iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAxElEQVR4nGP8cCKFgYGBgYFBJ+gMA25wZZ0JhMHCwMAQJpK36s2kKq9FeDQwMEyCKGOE26DksQeP8ns7XCAMRhkpgyqvRTVr/Li4BNBsR3bnt28fWkI2tW2LY8F0K7Jn0LgMDAxMWFVrHVqkdWgRxAZkC1E0IKu+Zhd3zS4Oqx4UG+CqIWy4HpxOIgaga0A2Fdk2OECEEsStOkFn4HogqtECCiVYkfVARDCDFT0e0MIEM4GRnDQQia8lZBMeDVgSH5HJGwBjUnDwUwnFiAAAAABJRU5ErkJggg== | base64 -d > src/main/resources/assets/infinitehand/textures/block/box_top.png
+          cat > src/main/resources/data/infinitehand/loot_tables/blocks/box64.json <<'EOF'
+          {
+           "type": "minecraft:block",
+           "pools": [
+            {
+             "rolls": 1,
+             "entries": [
+              {
+               "type": "minecraft:item",
+               "name": "infinitehand:box64"
+              }
+             ],
+             "conditions": [
+              {
+               "condition": "minecraft:survives_explosion"
+              }
+             ]
+            }
+           ]
+          }
+          EOF
+
+          cat > src/main/resources/data/infinitehand/recipes/box64.json <<'EOF'
+          {
+           "type": "minecraft:crafting_shaped",
+           "pattern": [
+            "CC",
+            "CC"
+           ],
+           "key": {
+            "C": {
+             "item": "minecraft:crafting_table"
+            }
+           },
+           "result": {
+            "item": "infinitehand:box64"
+           }
+          }
+          EOF
+
+          cat > src/main/resources/data/minecraft/tags/blocks/mineable/axe.json <<'EOF'
+          {
+           "replace": false,
+           "values": [
+            "infinitehand:box64"
+           ]
+          }
+          EOF
+
+          cat > src/main/resources/pack.mcmeta <<'EOF'
+          {
+           "pack": {
+            "description": "Infinite Hand",
+            "pack_format": 15
+           }
+          }
+          EOF
+
       - name: Build
         run: gradle build --no-daemon
       - uses: actions/upload-artifact@v4
         with:
           name: infinite-hand-mod
           path: build/libs/*.jar
+          
