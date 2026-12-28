@@ -33,7 +33,7 @@ jobs:
               id 'java'
               id 'net.minecraftforge.gradle' version '[6.0,6.2)'
           }
-          version = '1.2'
+          version = '1.5'
           group = 'com.example.infinite'
           java.toolchain.languageVersion = JavaLanguageVersion.of(17)
           minecraft {
@@ -43,6 +43,7 @@ jobs:
               minecraft 'net.minecraftforge:forge:1.20.1-47.3.0'
           }
           jar.finalizedBy 'reobfJar'
+          tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
           EOF
 
           mkdir -p src/main/java/com/example/infinite src/main/resources src/main/resources/META-INF src/main/resources/assets/infinitehand/blockstates src/main/resources/assets/infinitehand/lang src/main/resources/assets/infinitehand/models/block src/main/resources/assets/infinitehand/models/item src/main/resources/assets/infinitehand/textures/block src/main/resources/data/infinitehand/loot_tables/blocks src/main/resources/data/infinitehand/recipes src/main/resources/data/minecraft/tags/blocks/mineable
@@ -181,6 +182,11 @@ jobs:
           cat > src/main/java/com/example/infinite/InfiniteHand.java <<'EOF'
           package com.example.infinite;
 
+          import net.minecraft.world.CompoundContainer;
+          import net.minecraft.world.Container;
+          import net.minecraft.world.inventory.ChestMenu;
+          import net.minecraft.world.level.block.entity.ChestBlockEntity;
+          import net.minecraftforge.event.entity.player.PlayerContainerEvent;
           import net.minecraft.world.InteractionHand;
           import net.minecraft.world.inventory.MenuType;
           import net.minecraft.world.flag.FeatureFlags;
@@ -222,10 +228,37 @@ jobs:
                       if (e.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) e.accept(BOX_ITEM.get());
                   });
                   MinecraftForge.EVENT_BUS.addListener(this::repair);
+                  MinecraftForge.EVENT_BUS.addListener(this::cleanChest);
+              }
+
+              // عند إغلاق الصندوق: رزمة واحدة من كل غرض، والزائد ينحذف
+              private void cleanChest(PlayerContainerEvent.Close event) {
+                  if (event.getEntity().level().isClientSide) return;
+                  if (!(event.getContainer() instanceof ChestMenu menu)) return;
+                  Container box = menu.getContainer();
+                  if (!(box instanceof ChestBlockEntity || box instanceof CompoundContainer)) return;
+
+                  dedupe(box, box.getContainerSize());
+              }
+
+              private static void dedupe(Container box, int size) {
+                  for (int i = 0; i < size; i++) {
+                      ItemStack a = box.getItem(i);
+                      if (a.isEmpty() || !a.isStackable()) continue;
+                      for (int j = i + 1; j < size; j++) {
+                          ItemStack b = box.getItem(j);
+                          if (!ItemStack.isSameItemSameTags(a, b)) continue;
+                          a.setCount(Math.min(a.getMaxStackSize(), a.getCount() + b.getCount()));
+                          box.setItem(j, ItemStack.EMPTY);
+                      }
+                  }
+                  box.setChanged();
               }
 
               private void repair(TickEvent.PlayerTickEvent event) {
                   if (event.phase != TickEvent.Phase.END || event.player.level().isClientSide) return;
+                  // مخزون اللاعب (36 خانة) يفحص كل ثانية
+                  if (event.player.tickCount % 20 == 0) dedupe(event.player.getInventory(), 36);
                   for (InteractionHand hand : InteractionHand.values()) {
                       ItemStack stack = event.player.getItemInHand(hand);
                       Item item = stack.getItem();
@@ -243,7 +276,7 @@ jobs:
           license="MIT"
           [[mods]]
           modId="infinitehand"
-          version="1.2"
+          version="1.5"
           displayName="Infinite Hand"
           description="Tool repair and the Box 64 block."
           EOF
@@ -358,4 +391,3 @@ jobs:
         with:
           name: infinite-hand-mod
           path: build/libs/*.jar
-          
